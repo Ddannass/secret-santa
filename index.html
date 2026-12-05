@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Тайный Санта</title>
+<style>
+:root{color-scheme:dark;--bg:#101e1a;--panel:#192e26;--ink:#fcf4e3;--muted:#c0cfc3;--gold:#ffda8f;--line:#52685d}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#2d4536,var(--bg) 62%);color:var(--ink);font:1rem/1.55 system-ui,sans-serif;min-height:100vh}
+main{width:min(46rem,100% - 2rem);margin:auto;padding:3rem 0}header{text-align:center;margin:0 0 2rem}
+h1,h2,p{margin:0 0 .75rem}h1{font:700 clamp(2.6rem,9vw,5.25rem)/1 Georgia,serif;letter-spacing:-.045em}h2{font:700 1.65rem Georgia,serif;overflow-wrap:anywhere}
+header p,.hint{color:var(--muted)}.star{color:var(--gold);font-size:2rem;margin-bottom:.75rem}
+section{padding:clamp(1rem,4vw,2rem);background:var(--panel);border:1px solid var(--line);border-radius:1.25rem;margin-bottom:1rem}
+label{display:block;font-weight:650;margin-top:1rem}textarea,input,button{font:inherit}
+textarea,input{width:100%;margin:.35rem 0 .55rem;padding:.7rem .85rem;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:.5rem}textarea{resize:vertical}
+button{background:var(--gold);color:#182119;border:1px solid transparent;border-radius:.55rem;padding:.65rem .95rem;font-weight:700;cursor:pointer}
+button.secondary{color:var(--ink);background:transparent;border-color:var(--line)}
+:focus-visible{outline:2px solid var(--gold);outline-offset:3px}.actions{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:1rem}
+ul{list-style:none;padding:0;margin:0}li{display:flex;gap:.75rem;align-items:center;justify-content:space-between;padding:.75rem 0;border-top:1px solid var(--line)}li span{overflow-wrap:anywhere;min-width:0}li button{flex-shrink:0}
+#error{color:#ffb8a8;margin-top:.75rem}#shareValue{margin-top:1rem}#recipient{text-align:center}#details{white-space:pre-wrap;overflow-wrap:anywhere}button:disabled{opacity:.55;cursor:default}
+</style>
+</head>
+<body>
+<main>
+<header><div class="star" aria-hidden="true">✦</div><h1>Тайный Санта</h1><p id="subtitle">Новогодний обмен подарками для коллег</p></header>
+<section id="organizer" hidden>
+<h2>Жеребьёвка</h2>
+<form id="draw">
+<label for="names">Участники</label>
+<textarea id="names" rows="7" required aria-describedby="namesHint" placeholder="Анна Иванова — офис Северный&#10;Илья Петров — офис Центральный&#10;Мария Соколова — офис Южный"></textarea>
+<p class="hint" id="namesHint">По одному участнику на строку. Для тёзок добавьте филиал или другой отличительный признак.</p>
+<label for="rules">Условия обмена</label>
+<textarea id="rules" rows="3" maxlength="400" placeholder="Бюджет, срок и способ передачи подарков"></textarea>
+<div id="urlField" hidden>
+<label for="host">Адрес опубликованного сайта</label>
+<input id="host" type="url" placeholder="https://имя.github.io/secret-santa/">
+<p class="hint">Для отправки коллегам укажите адрес страницы в интернете.</p>
+</div>
+<div class="actions"><button type="submit" id="drawButton">Провести жеребьёвку</button><button type="button" class="secondary" id="reset" hidden>Начать заново</button></div>
+<p id="error" role="alert" hidden></p>
+</form>
+</section>
+<section id="results" hidden>
+<h2>Личные ссылки</h2>
+<p class="hint">Отправьте каждому его ссылку в личном сообщении. Сохраните список перед закрытием страницы.</p>
+<div class="actions"><button id="download" type="button" class="secondary">Скачать список ссылок</button></div>
+<p id="status" role="status"></p>
+<label for="shareValue" id="shareLabel" hidden>Ссылка для ручного копирования</label>
+<input id="shareValue" readonly hidden>
+<ul id="links"></ul>
+</section>
+<section id="recipient" hidden>
+<h2 id="greeting"></h2>
+<p id="recipientHint"></p>
+<button id="reveal" type="button" hidden>Открыть результат</button>
+<div id="assignment" hidden><p>Ваш подарок получит</p><h2 id="target"></h2><p id="details"></p></div>
+</section>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+function randomBelow(limit) {
+  const values = new Uint32Array(1);
+  const ceiling = Math.floor(2 ** 32 / limit) * limit;
+  do { crypto.getRandomValues(values); } while (values[0] >= ceiling);
+  return values[0] % limit;
+}
+function drawNames(names) {
+  const recipients = names.slice();
+  for (let i = recipients.length - 1; i > 0; i--) {
+    const j = randomBelow(i);
+    [recipients[i], recipients[j]] = [recipients[j], recipients[i]];
+  }
+  return recipients;
+}
+function encode(data) {
+  const bytes = new TextEncoder().encode(JSON.stringify(data));
+  return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+function decode(token) {
+  if (token.length > 8000 || !/^[\w-]+$/.test(token)) throw new Error();
+  const bytes = Uint8Array.from(atob(token.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0));
+  const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  if (!Array.isArray(data) || data.length !== 3 || data.some(value => typeof value !== 'string') || !data[0] || !data[1]) throw new Error();
+  return data;
+}
+function showRecipient() {
+  byId('recipient').hidden = false;
+  byId('subtitle').textContent = 'Личный результат жеребьёвки';
+  try {
+    const [giver, recipient, rules] = decode(location.hash.slice('#invite='.length));
+    byId('greeting').textContent = giver;
+    byId('recipientHint').textContent = 'Откройте конверт, чтобы узнать, кому готовить подарок.';
+    byId('reveal').hidden = false;
+    byId('reveal').onclick = () => {
+      byId('target').textContent = recipient;
+      byId('details').textContent = rules;
+      byId('assignment').hidden = false;
+      byId('reveal').hidden = true;
+      byId('recipientHint').hidden = true;
+    };
+  } catch {
+    byId('greeting').textContent = 'Ссылка не открылась';
+    byId('recipientHint').textContent = 'Попросите организатора прислать вашу ссылку ещё раз.';
+  }
+}
+function initOrganizer() {
+  byId('organizer').hidden = false;
+  const isLocal = location.protocol === 'file:' || ['localhost', '127.0.0.1'].includes(location.hostname);
+  byId('urlField').hidden = !isLocal;
+  let links = [];
+  const fields = ['names', 'rules', 'host', 'drawButton'];
+  byId('draw').onsubmit = event => {
+    event.preventDefault();
+    byId('error').hidden = true;
+    const names = byId('names').value.split(/\r?\n/).map(line => line.trim().replace(/\s+/g, ' ')).filter(Boolean);
+    let error = '';
+    if (names.length < 2) error = 'Добавьте хотя бы двух участников.';
+    else if (names.some(name => name.length > 120)) error = 'В каждой строке должно быть не больше 120 символов.';
+    else if (new Set(names.map(name => name.normalize('NFC').toLocaleLowerCase('ru'))).size !== names.length) error = 'В списке есть одинаковые имена. Добавьте отличительный признак.';
+    let base;
+    try {
+      base = new URL(byId('host').value.trim() || location.href);
+      if (base.username || base.password || (base.protocol !== 'https:' && base.href !== location.href)) throw new Error();
+      base.search = '';
+    } catch { error ||= 'Укажите HTTPS-адрес опубликованного сайта.'; }
+    if (error) {
+      byId('error').textContent = error;
+      byId('error').hidden = false;
+      return;
+    }
+    const rules = byId('rules').value.trim();
+    const recipients = drawNames(names);
+    links = names.map((name, i) => {
+      base.hash = 'invite=' + encode([name, recipients[i], rules]);
+      return [name, base.href];
+    });
+    const rows = document.createDocumentFragment();
+    for (const [name, link] of links) {
+      const row = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = name;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'secondary';
+      button.textContent = 'Копировать';
+      button.setAttribute('aria-label', 'Копировать ссылку для ' + name);
+      button.onclick = async () => {
+        byId('shareValue').hidden = true;
+        byId('shareLabel').hidden = true;
+        try {
+          await navigator.clipboard.writeText(link);
+          byId('status').textContent = 'Ссылка скопирована · ' + name;
+        } catch {
+          byId('status').textContent = '';
+          byId('shareLabel').hidden = false;
+          byId('shareValue').hidden = false;
+          byId('shareValue').value = link;
+          byId('shareValue').select();
+        }
+      };
+      row.append(label, button);
+      rows.append(row);
+    }
+    byId('links').replaceChildren(rows);
+    byId('results').hidden = false;
+    byId('reset').hidden = false;
+    for (const field of fields) byId(field).disabled = true;
+    byId('status').textContent = 'Ссылок готово · ' + links.length;
+  };
+  byId('reset').onclick = () => {
+    if (!confirm('Начать новую жеребьёвку? Уже отправленные ссылки сохранят прежние результаты.')) return;
+    links = [];
+    byId('links').replaceChildren();
+    byId('results').hidden = true;
+    byId('reset').hidden = true;
+    byId('shareValue').value = '';
+    byId('shareValue').hidden = true;
+    byId('shareLabel').hidden = true;
+    for (const field of fields) byId(field).disabled = false;
+    byId('names').focus();
+  };
+  byId('download').onclick = () => {
+    const file = new Blob([links.map(([name, link]) => name + '\n' + link).join('\n\n')], {type:'text/plain;charset=utf-8'});
+    const url = URL.createObjectURL(file);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'secret-santa-links.txt';
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+}
+window.addEventListener('hashchange', () => location.reload());
+if (location.hash.startsWith('#invite=')) showRecipient();
+else initOrganizer();
+</script>
+</body>
+</html>
